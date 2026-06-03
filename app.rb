@@ -5,6 +5,7 @@ require 'bcrypt'
 require 'securerandom'
 require 'fileutils'
 require 'date'
+require_relative 'helpers/format'
 
 # ── Configuration ────────────────────────────────────────────────────────────
 set :port, 3003
@@ -255,6 +256,44 @@ get '/repos/:id/commit/:hash' do
   @commit_hash = hash
   audit('view_commit', "Viewed commit #{hash} in repo #{@repo['name']}")
   erb :commit
+end
+
+get '/activity' do
+  @user = current_user
+  redirect '/login' unless @user
+
+  # Collect recent commits across all repos the user has access to
+  repos = db.execute("SELECT * FROM repos ORDER BY added_at DESC LIMIT 20")
+
+  @activity = []
+  repos.each do |repo|
+    next unless Dir.exist?(repo['path'])
+    begin
+      raw = `git -C #{repo['path']} log --format="%H|%ae|%an|%s|%ci" -n 15 2>/dev/null`
+      raw.each_line do |line|
+        parts = line.chomp.split('|', 5)
+        next unless parts.length == 5
+        sha, email, author, message, date = parts
+        @activity << {
+          repo_id:   repo['id'],
+          repo_name: repo['name'],
+          sha:       sha[0..7],
+          author:    author,
+          email:     email,
+          message:   message,
+          date:      date
+        }
+      end
+    rescue => e
+      # skip repos we can't read
+    end
+  end
+
+  # Sort by date descending, cap at 50 events
+  @activity.sort_by! { |a| a[:date] }.reverse!
+  @activity = @activity.first(50)
+
+  erb :activity
 end
 
 # ── Routes: Report ───────────────────────────────────────────────────────────

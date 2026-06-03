@@ -53,6 +53,11 @@
         <ul class="navbar-nav me-auto">
           <% if current_user %>
           <li class="nav-item"><a class="nav-link" href="/repos">Repositories</a></li>
+          <li class="nav-item">
+            <a class="nav-link <%= 'active' if request.path == '/activity' %>" href="/activity">
+              <i class="bi bi-activity"></i> Activity
+            </a>
+          </li>
           <% if current_user['role'] == 'admin' %>
           <li class="nav-item"><a class="nav-link" href="/admin">Admin</a></li>
           <% end %>
