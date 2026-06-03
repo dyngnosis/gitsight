@@ -1,0 +1,123 @@
+<h2 class="mb-4">Admin Panel</h2>
+
+<div class="row g-4">
+
+  <!-- Add Repository -->
+  <div class="col-md-6">
+    <div class="card h-100">
+      <div class="card-header"><h5 class="mb-0">Add Repository</h5></div>
+      <div class="card-body">
+        <form method="post" action="/admin/repos">
+          <div class="mb-3">
+            <label class="form-label">Name</label>
+            <input class="form-control" type="text" name="name" placeholder="my-project" required />
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Path <span class="text-muted">(local filesystem path)</span></label>
+            <input class="form-control" type="text" name="path" placeholder="/srv/repos/my-project" required />
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Description</label>
+            <input class="form-control" type="text" name="description" placeholder="Optional description" />
+          </div>
+          <button class="btn btn-primary" type="submit">Add Repository</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Repositories list -->
+  <div class="col-md-6">
+    <div class="card h-100">
+      <div class="card-header"><h5 class="mb-0">Repositories (<%= @repos.length %>)</h5></div>
+      <div class="card-body p-0">
+        <% if @repos.empty? %>
+        <p class="text-muted text-center py-4">No repositories yet.</p>
+        <% else %>
+        <table class="table table-hover mb-0">
+          <thead><tr><th>Name</th><th>Path</th><th></th></tr></thead>
+          <tbody>
+            <% @repos.each do |repo| %>
+            <tr>
+              <td><a href="/repos/<%= repo['id'] %>" style="color:#58a6ff"><%= h repo['name'] %></a></td>
+              <td class="text-muted small" style="font-family:monospace;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                <%= h repo['path'] %>
+              </td>
+              <td>
+                <form method="post" action="/admin/repos/<%= repo['id'] %>/delete"
+                      onsubmit="return confirm('Remove <%= h repo['name'].gsub("'","\'") %>?')">
+                  <button class="btn btn-danger btn-sm">Remove</button>
+                </form>
+              </td>
+            </tr>
+            <% end %>
+          </tbody>
+        </table>
+        <% end %>
+      </div>
+    </div>
+  </div>
+
+  <!-- Users list -->
+  <div class="col-12">
+    <div class="card">
+      <div class="card-header"><h5 class="mb-0">Users (<%= @users.length %>)</h5></div>
+      <div class="card-body p-0">
+        <table class="table table-hover mb-0">
+          <thead><tr><th>ID</th><th>Username</th><th>Role</th><th>Registered</th><th></th></tr></thead>
+          <tbody>
+            <% @users.each do |u| %>
+            <tr>
+              <td class="text-muted small"><%= u['id'] %></td>
+              <td><%= h u['username'] %></td>
+              <td>
+                <% if u['role'] == 'admin' %>
+                <span class="badge badge-admin">admin</span>
+                <% else %>
+                <span class="badge bg-secondary">user</span>
+                <% end %>
+              </td>
+              <td class="text-muted small"><%= u['created_at'] %></td>
+              <td>
+                <% if u['username'] != 'admin' %>
+                <form method="post" action="/admin/users/<%= u['id'] %>/delete"
+                      onsubmit="return confirm('Delete user <%= h u['username'].gsub("'","\'") %>?')">
+                  <button class="btn btn-danger btn-sm">Delete</button>
+                </form>
+                <% end %>
+              </td>
+            </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Audit log -->
+  <div class="col-12">
+    <div class="card">
+      <div class="card-header"><h5 class="mb-0">Recent Audit Log</h5></div>
+      <div class="card-body p-0">
+        <% if @logs.empty? %>
+        <p class="text-muted text-center py-4">No audit entries.</p>
+        <% else %>
+        <table class="table table-hover mb-0">
+          <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Detail</th></tr></thead>
+          <tbody>
+            <% @logs.each do |log| %>
+            <tr>
+              <td class="text-muted small" style="white-space:nowrap"><%= log['created_at'] %></td>
+              <td><%= h log['username'].to_s %></td>
+              <td><code style="font-size:.8rem"><%= h log['action'] %></code></td>
+              <td class="text-muted small"><%= h log['detail'].to_s %></td>
+            </tr>
+            <% end %>
+          </tbody>
+        </table>
+        <% end %>
+      </div>
+    </div>
+  </div>
+
+</div>

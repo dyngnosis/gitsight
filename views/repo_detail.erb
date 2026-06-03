@@ -1,0 +1,117 @@
+<nav aria-label="breadcrumb" class="mb-3">
+  <ol class="breadcrumb">
+    <li class="breadcrumb-item"><a href="/repos" style="color:#58a6ff">Repositories</a></li>
+    <li class="breadcrumb-item active" aria-current="page"><%= h @repo['name'] %></li>
+  </ol>
+</nav>
+
+<div class="d-flex align-items-start mb-4">
+  <div class="me-auto">
+    <h2 class="mb-1"><%= h @repo['name'] %></h2>
+    <p class="text-muted small mb-0"><%= h @repo['description'].to_s %></p>
+    <code style="font-size:.75rem;color:#484f58"><%= h @repo['path'] %></code>
+  </div>
+  <a href="/repos/<%= @repo['id'] %>/report" class="btn btn-warning btn-sm">
+    Generate Report
+  </a>
+</div>
+
+<ul class="nav nav-tabs mb-0" id="repoTabs">
+  <li class="nav-item">
+    <a class="nav-link <%= 'active' if @tab == 'commits' %>"
+       href="/repos/<%= @repo['id'] %>?tab=commits">Commits</a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link <%= 'active' if @tab == 'branches' %>"
+       href="/repos/<%= @repo['id'] %>?tab=branches">Branches</a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link <%= 'active' if @tab == 'stats' %>"
+       href="/repos/<%= @repo['id'] %>?tab=stats">Contributors</a>
+  </li>
+</ul>
+
+<div class="tab-content">
+
+  <% if @tab == 'commits' %>
+  <div class="card">
+    <div class="card-body p-0">
+      <% if @commits.nil? || @commits.empty? %>
+      <p class="text-muted text-center py-4">No commits found.</p>
+      <% else %>
+      <table class="table table-hover mb-0">
+        <thead>
+          <tr>
+            <th>Hash</th>
+            <th>Subject</th>
+            <th>Author</th>
+            <th>When</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% @commits.each do |c| %>
+          <tr>
+            <td>
+              <a href="/repos/<%= @repo['id'] %>/commit/<%= h c[:hash] %>"
+                 class="commit-hash"><%= h c[:hash].to_s[0,8] %></a>
+            </td>
+            <td><%= h c[:subject] %></td>
+            <td><%= h c[:author] %></td>
+            <td class="text-muted small"><%= h c[:date] %></td>
+          </tr>
+          <% end %>
+        </tbody>
+      </table>
+      <% end %>
+    </div>
+  </div>
+
+  <% elsif @tab == 'branches' %>
+  <div class="card">
+    <div class="card-body">
+      <% if @branches.nil? || @branches.empty? %>
+      <p class="text-muted text-center">No branches found.</p>
+      <% else %>
+      <ul class="list-unstyled mb-0">
+        <% @branches.each do |b| %>
+        <li class="py-1 border-bottom" style="border-color:#21262d!important;font-family:monospace;font-size:.875rem">
+          <% if b.start_with?('* ') %>
+          <span style="color:#3fb950">&#x2714;</span>
+          <strong><%= h b[2..] %></strong>
+          <span class="ms-2 badge" style="background:#238636;font-size:.7rem">current</span>
+          <% else %>
+          <span style="color:#8b949e">&#x25CF;</span> <%= h b %>
+          <% end %>
+        </li>
+        <% end %>
+      </ul>
+      <% end %>
+    </div>
+  </div>
+
+  <% elsif @tab == 'stats' %>
+  <div class="card">
+    <div class="card-body">
+      <% if @stats.nil? || @stats.empty? %>
+      <p class="text-muted text-center">No contributor data.</p>
+      <% else %>
+      <%
+        max_count = @stats.map { |s| s[:count] }.max.to_f
+      %>
+      <% @stats.each_with_index do |s, i| %>
+      <div class="mb-3">
+        <div class="d-flex justify-content-between mb-1">
+          <span><%= h s[:author] %></span>
+          <span class="text-muted small"><%= s[:count] %> commits</span>
+        </div>
+        <div style="background:#21262d;border-radius:4px;height:8px">
+          <div class="stat-bar" style="width:<%= [(s[:count] / max_count * 100).round, 100].min %>%"></div>
+        </div>
+      </div>
+      <% end %>
+      <% end %>
+    </div>
+  </div>
+  <% end %>
+
+</div>

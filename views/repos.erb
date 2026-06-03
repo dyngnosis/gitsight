@@ -1,0 +1,42 @@
+<div class="d-flex align-items-center mb-4">
+  <h2 class="mb-0 me-auto">Repositories</h2>
+  <% if current_user && current_user['role'] == 'admin' %>
+  <a href="/admin" class="btn btn-sm btn-outline-secondary">Manage</a>
+  <% end %>
+</div>
+
+<% if @repos.empty? %>
+<div class="card">
+  <div class="card-body text-center py-5 text-muted">
+    <p class="mb-2">No repositories registered yet.</p>
+    <% if current_user['role'] == 'admin' %>
+    <a href="/admin" class="btn btn-primary btn-sm">Add a repository</a>
+    <% end %>
+  </div>
+</div>
+<% else %>
+<div class="row row-cols-1 row-cols-md-2 row-cols-lg-3 g-4">
+  <% @repos.each do |repo| %>
+  <div class="col">
+    <div class="card h-100">
+      <div class="card-body">
+        <h5 class="card-title mb-1">
+          <a href="/repos/<%= repo['id'] %>" class="text-decoration-none" style="color:#58a6ff">
+            <%= h repo['name'] %>
+          </a>
+        </h5>
+        <p class="card-text text-muted small mb-2"><%= h repo['description'].to_s %></p>
+        <p class="mb-0" style="font-family:monospace;font-size:.75rem;color:#484f58">
+          <%= h repo['path'] %>
+        </p>
+      </div>
+      <div class="card-footer d-flex gap-2" style="border-color:#30363d;background:transparent">
+        <a href="/repos/<%= repo['id'] %>?tab=commits" class="btn btn-sm btn-outline-secondary flex-fill">Commits</a>
+        <a href="/repos/<%= repo['id'] %>?tab=branches" class="btn btn-sm btn-outline-secondary flex-fill">Branches</a>
+        <a href="/repos/<%= repo['id'] %>/report" class="btn btn-sm btn-outline-warning flex-fill">Report</a>
+      </div>
+    </div>
+  </div>
+  <% end %>
+</div>
+<% end %>

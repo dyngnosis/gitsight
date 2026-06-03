@@ -1,0 +1,31 @@
+<div class="row justify-content-center mt-5">
+  <div class="col-md-4">
+    <div class="card">
+      <div class="card-header text-center py-3">
+        <h4 class="mb-0">Sign in to Gitsight</h4>
+      </div>
+      <div class="card-body p-4">
+        <% if @error %>
+        <div class="alert alert-danger small py-2"><%= h @error %></div>
+        <% end %>
+        <form method="post" action="/login">
+          <div class="mb-3">
+            <label class="form-label" for="username">Username</label>
+            <input class="form-control" type="text" id="username" name="username"
+                   autofocus autocomplete="username" required />
+          </div>
+          <div class="mb-4">
+            <label class="form-label" for="password">Password</label>
+            <input class="form-control" type="password" id="password" name="password"
+                   autocomplete="current-password" required />
+          </div>
+          <button class="btn btn-primary w-100" type="submit">Sign in</button>
+        </form>
+        <hr class="my-3" style="border-color:#30363d" />
+        <p class="text-center small text-muted mb-0">
+          New here? <a href="/register" class="text-decoration-none" style="color:#58a6ff">Create an account</a>
+        </p>
+      </div>
+    </div>
+  </div>
+</div>

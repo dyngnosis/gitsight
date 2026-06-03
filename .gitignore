@@ -1,0 +1,4 @@
+vendor/bundle
+gitsight.db
+*.db
+.bundle/

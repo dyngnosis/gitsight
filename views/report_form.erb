@@ -1,0 +1,52 @@
+<nav aria-label="breadcrumb" class="mb-3">
+  <ol class="breadcrumb">
+    <li class="breadcrumb-item"><a href="/repos" style="color:#58a6ff">Repositories</a></li>
+    <li class="breadcrumb-item">
+      <a href="/repos/<%= @repo['id'] %>" style="color:#58a6ff"><%= h @repo['name'] %></a>
+    </li>
+    <li class="breadcrumb-item active" aria-current="page">Generate Report</li>
+  </ol>
+</nav>
+
+<div class="row justify-content-center">
+  <div class="col-md-6">
+    <div class="card">
+      <div class="card-header">
+        <h5 class="mb-0">Activity Report &mdash; <em><%= h @repo['name'] %></em></h5>
+      </div>
+      <div class="card-body">
+        <div class="alert alert-info small mb-4">
+          Generates a <code>.tar.gz</code> archive containing commit log and contributor
+          statistics for the selected date range.
+        </div>
+
+        <form method="post" action="/repos/<%= @repo['id'] %>/report">
+          <div class="mb-3">
+            <label class="form-label" for="start_date">Start date</label>
+            <input class="form-control" type="date" id="start_date" name="start_date"
+                   value="<%= Date.today.prev_month.strftime('%Y-%m-%d') %>" required />
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="end_date">End date</label>
+            <input class="form-control" type="date" id="end_date" name="end_date"
+                   value="<%= Date.today.strftime('%Y-%m-%d') %>" required />
+          </div>
+          <div class="mb-4">
+            <label class="form-label" for="label">
+              Report label
+              <span class="text-muted">(used as filename, e.g. <code>Q3-2024</code>)</span>
+            </label>
+            <input class="form-control" type="text" id="label" name="label"
+                   placeholder="Q3-2024" required />
+            <div class="form-text" style="color:#6e7681">
+              This value is used directly when naming the archive.
+            </div>
+          </div>
+          <button class="btn btn-primary w-100" type="submit">
+            Generate &amp; Download Report
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>

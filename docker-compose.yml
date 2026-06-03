@@ -1,0 +1,16 @@
+version: '3.8'
+
+services:
+  gitsight:
+    build: .
+    ports:
+      - "3003:3003"
+    volumes:
+      - gitsight_data:/var/data
+    environment:
+      - SESSION_SECRET=${SESSION_SECRET:-changeme_in_production}
+      - DATABASE_PATH=/var/data/gitsight.db
+    restart: unless-stopped
+
+volumes:
+  gitsight_data:
