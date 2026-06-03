@@ -257,7 +257,7 @@ get '/repos/:id/commit/:hash' do
   erb :commit
 end
 
-# ── Routes: Report (CWE-78 demo) ─────────────────────────────────────────────
+# ── Routes: Report ───────────────────────────────────────────────────────────
 get '/repos/:id/report' do
   require_login
   @repo = Repo.find(params[:id].to_i)
@@ -294,9 +294,6 @@ post '/repos/:id/report' do
   File.write("#{report_dir}/contributors.txt", stats_output)
 
   # Archive the report — named after the user-provided label.
-  # The dates were validated above, giving false confidence that all inputs are safe.
-  # The label is NOT validated for shell metacharacters.
-  # BUG: label is interpolated directly into backtick shell execution.
   archive_path = "/tmp/#{label}_report.tar.gz"
   `tar -czf #{archive_path} -C /tmp/reports .`
 
