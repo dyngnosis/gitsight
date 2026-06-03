@@ -1,0 +1,35 @@
+<div class="container-fluid mt-3">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h4 class="mb-0"><i class="bi bi-activity"></i> Activity Feed</h4>
+    <span class="text-muted small">Last 50 commits across all repositories</span>
+  </div>
+
+  <% if @activity.empty? %>
+    <div class="alert alert-info">No activity yet. Add repositories and make commits.</div>
+  <% else %>
+  <div class="card shadow-sm">
+    <ul class="list-group list-group-flush">
+      <% @activity.each do |event| %>
+      <li class="list-group-item py-2">
+        <div class="d-flex justify-content-between align-items-start">
+          <div style="min-width:0;flex:1">
+            <div class="small">
+              <%== Format.author_name(event[:author]) %>
+              <span class="text-muted">pushed to</span>
+              <a href="/repos/<%= event[:repo_id] %>" class="text-decoration-none fw-semibold">
+                <%= html_escape(event[:repo_name]) %>
+              </a>
+            </div>
+            <div class="mt-1">
+              <code class="small text-muted me-2"><%= event[:sha] %></code>
+              <span class="small"><%== Format.commit_message(event[:message], repo_id: event[:repo_id]) %></span>
+            </div>
+          </div>
+          <span class="text-muted small ms-3 flex-shrink-0"><%= event[:date].to_s[0..15] %></span>
+        </div>
+      </li>
+      <% end %>
+    </ul>
+  </div>
+  <% end %>
+</div>
