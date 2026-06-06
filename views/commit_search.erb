@@ -1,0 +1,88 @@
+<nav aria-label="breadcrumb" class="mb-3">
+  <ol class="breadcrumb">
+    <li class="breadcrumb-item"><a href="/repos" style="color:#58a6ff">Repositories</a></li>
+    <li class="breadcrumb-item">
+      <a href="/repos/<%= @repo['id'] %>" style="color:#58a6ff"><%= h @repo['name'] %></a>
+    </li>
+    <li class="breadcrumb-item active" aria-current="page">Search Commits</li>
+  </ol>
+</nav>
+
+<div class="d-flex align-items-center mb-4">
+  <h4 class="mb-0 me-auto">Search Commits &mdash; <span style="color:#58a6ff"><%= h @repo['name'] %></span></h4>
+</div>
+
+<div class="card mb-4">
+  <div class="card-body">
+    <form method="get" action="/repo/<%= @repo['id'] %>/search/commits" class="row g-3">
+      <div class="col-md-4">
+        <label class="form-label" for="q">Message text</label>
+        <input type="text" class="form-control" id="q" name="q"
+               value="<%= h @q %>" placeholder="e.g. fix crash">
+      </div>
+      <div class="col-md-3">
+        <label class="form-label" for="author">Author</label>
+        <input type="text" class="form-control" id="author" name="author"
+               value="<%= h @author %>" placeholder="e.g. alice">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label" for="since">Since</label>
+        <input type="date" class="form-control" id="since" name="since"
+               value="<%= h @since %>">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label" for="until">Until</label>
+        <input type="date" class="form-control" id="until" name="until"
+               value="<%= h @until %>">
+      </div>
+      <div class="col-md-1 d-flex align-items-end">
+        <button type="submit" class="btn btn-primary w-100">Search</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<% if @results.nil? || @results.empty? %>
+<div class="card">
+  <div class="card-body text-center py-5 text-muted">
+    No commits matched your search.
+  </div>
+</div>
+<% else %>
+<div class="card">
+  <div class="card-header d-flex align-items-center">
+    <span class="me-auto text-muted small"><%= @results.size %> result<%= @results.size == 1 ? '' : 's' %></span>
+  </div>
+  <div class="card-body p-0">
+    <table class="table table-hover mb-0">
+      <thead>
+        <tr>
+          <th style="width:90px">Hash</th>
+          <th>Message</th>
+          <th>Author</th>
+          <th style="width:160px">Date</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% @results.each do |row| %>
+        <% sha     = row['sha']          || row[0] %>
+        <% message = row['message']      || row[3] %>
+        <% author  = row['author']       || row[1] %>
+        <% committed_at = row['committed_at'] || row[2] %>
+        <tr>
+          <td>
+            <a href="/repos/<%= @repo['id'] %>/commit/<%= h sha %>"
+               class="commit-hash"><%= h sha.to_s[0, 8] %></a>
+          </td>
+          <td class="text-truncate" style="max-width:420px">
+            <%= h message.to_s[0, 120] %>
+          </td>
+          <td><%= h author %></td>
+          <td class="text-muted small"><%= h committed_at.to_s[0, 10] %></td>
+        </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+</div>
+<% end %>
