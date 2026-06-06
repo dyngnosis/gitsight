@@ -5,6 +5,8 @@ require 'bcrypt'
 require 'securerandom'
 require 'fileutils'
 require 'date'
+require 'rouge'
+require_relative 'helpers/repo'
 
 # ── Configuration ────────────────────────────────────────────────────────────
 set :port, 3003
@@ -149,6 +151,8 @@ def require_admin
 end
 
 helpers do
+  include RepoHelpers
+
   def h(text)
     Rack::Utils.escape_html(text.to_s)
   end
@@ -255,6 +259,63 @@ get '/repos/:id/commit/:hash' do
   @commit_hash = hash
   audit('view_commit', "Viewed commit #{hash} in repo #{@repo['name']}")
   erb :commit
+end
+
+# ── Routes: File viewer ──────────────────────────────────────────────────────
+get '/repos/:id/file' do
+  require_login
+  @repo = Repo.find(params[:id].to_i)
+  halt 404, erb(:error, locals: { message: 'Repository not found.' }) unless @repo
+
+  file_path = params[:path].to_s
+  halt 400, erb(:error, locals: { message: 'File path is required.' }) if file_path.empty?
+
+  begin
+    @content  = read_repo_file(@repo, file_path)
+  rescue Errno::ENOENT, Errno::EISDIR
+    halt 404, erb(:error, locals: { message: 'File not found.' })
+  rescue Errno::EACCES
+    halt 403, erb(:error, locals: { message: 'Access denied.' })
+  end
+
+  @breadcrumbs = path_breadcrumbs(file_path)
+  @language    = language_for(File.basename(file_path))
+  @line_count  = @content.lines.count
+  @byte_size   = @content.bytesize
+
+  begin
+    lexer     = Rouge::Lexer.find_fancy(@language, @content) || Rouge::Lexers::PlainText.new
+    formatter = Rouge::Formatters::HTML.new
+    @highlighted = "<pre class=\"highlight\" style=\"background:#0d1117;padding:1rem;margin:0;" \
+                   "overflow-x:auto\"><code>" \
+                   "#{formatter.format(lexer.lex(@content))}" \
+                   "</code></pre>"
+  rescue StandardError
+    @highlighted = nil
+  end
+
+  audit('view_file', "Viewed #{file_path} in repo #{@repo['name']}")
+  erb :file_viewer
+end
+
+get '/repos/:id/raw' do
+  require_login
+  @repo = Repo.find(params[:id].to_i)
+  halt 404, erb(:error, locals: { message: 'Repository not found.' }) unless @repo
+
+  file_path = params[:path].to_s
+  halt 400, erb(:error, locals: { message: 'File path is required.' }) if file_path.empty?
+
+  begin
+    content = read_repo_file(@repo, file_path)
+  rescue Errno::ENOENT, Errno::EISDIR
+    halt 404, erb(:error, locals: { message: 'File not found.' })
+  rescue Errno::EACCES
+    halt 403, erb(:error, locals: { message: 'Access denied.' })
+  end
+
+  content_type 'text/plain; charset=utf-8'
+  content
 end
 
 # ── Routes: Report ───────────────────────────────────────────────────────────

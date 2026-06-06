@@ -1,0 +1,44 @@
+<nav aria-label="breadcrumb" class="mb-3">
+  <ol class="breadcrumb">
+    <li class="breadcrumb-item"><a href="/repos" style="color:#58a6ff">Repositories</a></li>
+    <li class="breadcrumb-item">
+      <a href="/repos/<%= @repo['id'] %>" style="color:#58a6ff"><%= h @repo['name'] %></a>
+    </li>
+    <% @breadcrumbs[0..-2].each do |crumb| %>
+    <li class="breadcrumb-item">
+      <a href="/repos/<%= @repo['id'] %>/file?path=<%= Rack::Utils.escape(crumb[:path]) %>"
+         style="color:#58a6ff"><%= h crumb[:name] %></a>
+    </li>
+    <% end %>
+    <li class="breadcrumb-item active" aria-current="page">
+      <%= h @breadcrumbs.last[:name] %>
+    </li>
+  </ol>
+</nav>
+
+<div class="card">
+  <div class="card-header d-flex align-items-center gap-2">
+    <code style="color:#c9d1d9;font-size:.85rem"><%= h params[:path] %></code>
+    <span class="badge ms-1" style="background:#21262d;color:#8b949e;font-size:.7rem;border:1px solid #30363d">
+      <%= h @language %>
+    </span>
+    <div class="ms-auto d-flex gap-2">
+      <a href="/repos/<%= @repo['id'] %>/raw?path=<%= Rack::Utils.escape(params[:path]) %>"
+         class="btn btn-sm btn-outline-secondary">Raw</a>
+      <a href="/repos/<%= @repo['id'] %>?tab=commits"
+         class="btn btn-sm btn-outline-secondary">&larr; Repo</a>
+    </div>
+  </div>
+  <div class="card-body p-0">
+    <% if @highlighted %>
+      <%= @highlighted %>
+    <% else %>
+      <pre class="diff mb-0" style="padding:1rem"><%= h @content %></pre>
+    <% end %>
+  </div>
+  <div class="card-footer d-flex justify-content-between align-items-center"
+       style="background:transparent;border-color:#30363d">
+    <span class="text-muted small"><%= @line_count %> lines</span>
+    <span class="text-muted small"><%= @byte_size %> bytes</span>
+  </div>
+</div>
