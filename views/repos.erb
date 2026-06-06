@@ -24,6 +24,9 @@
           <a href="/repos/<%= repo['id'] %>" class="text-decoration-none" style="color:#58a6ff">
             <%= h repo['name'] %>
           </a>
+          <% if repo['is_private'] == 1 %>
+          <span class="badge ms-1" style="background:#388bfd22;color:#58a6ff;border:1px solid #388bfd;font-size:.6rem;vertical-align:middle">Private</span>
+          <% end %>
         </h5>
         <p class="card-text text-muted small mb-2"><%= h repo['description'].to_s %></p>
         <p class="mb-0" style="font-family:monospace;font-size:.75rem;color:#484f58">

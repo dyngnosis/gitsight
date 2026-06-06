@@ -5,6 +5,9 @@ require 'bcrypt'
 require 'securerandom'
 require 'fileutils'
 require 'date'
+require 'shellwords'
+
+require_relative 'helpers/access'
 
 # ── Configuration ────────────────────────────────────────────────────────────
 set :port, 3003
@@ -38,8 +41,16 @@ def setup_db
       name        TEXT,
       path        TEXT,
       description TEXT,
+      is_private  INTEGER NOT NULL DEFAULT 0,
       added_by    INTEGER,
       added_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS repo_access (
+      id         INTEGER PRIMARY KEY,
+      repo_id    INTEGER NOT NULL,
+      user_id    INTEGER NOT NULL,
+      granted_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (repo_id, user_id)
     );
     CREATE TABLE IF NOT EXISTS audit_log (
       id         INTEGER PRIMARY KEY,
@@ -49,6 +60,13 @@ def setup_db
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
   SQL
+
+  # Migrate existing repos table to add is_private if it doesn't exist yet
+  begin
+    db.execute('SELECT is_private FROM repos LIMIT 1')
+  rescue SQLite3::Exception
+    db.execute('ALTER TABLE repos ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0')
+  end
 
   # Seed admin user
   existing = db.get_first_row('SELECT id FROM users WHERE username = ?', ['admin'])
@@ -115,16 +133,52 @@ module Repo
     db_conn.execute('SELECT * FROM repos ORDER BY added_at DESC')
   end
 
-  def self.create(name, path, description, added_by)
+  def self.create(name, path, description, added_by, is_private = 0)
     db_conn = SQLite3::Database.new(DATABASE_PATH)
-    db_conn.execute('INSERT INTO repos (name, path, description, added_by) VALUES (?, ?, ?, ?)',
-                    [name, path, description, added_by])
+    db_conn.execute(
+      'INSERT INTO repos (name, path, description, added_by, is_private) VALUES (?, ?, ?, ?, ?)',
+      [name, path, description, added_by, is_private]
+    )
     db_conn.last_insert_row_id
+  end
+
+  def self.update_privacy(id, is_private)
+    db_conn = SQLite3::Database.new(DATABASE_PATH)
+    db_conn.execute('UPDATE repos SET is_private = ? WHERE id = ?', [is_private ? 1 : 0, id])
   end
 
   def self.delete(id)
     db_conn = SQLite3::Database.new(DATABASE_PATH)
     db_conn.execute('DELETE FROM repos WHERE id = ?', [id])
+  end
+end
+
+module RepoAccess
+  def self.grant(repo_id, user_id)
+    db_conn = SQLite3::Database.new(DATABASE_PATH)
+    db_conn.execute(
+      'INSERT OR IGNORE INTO repo_access (repo_id, user_id) VALUES (?, ?)',
+      [repo_id, user_id]
+    )
+  end
+
+  def self.revoke(repo_id, user_id)
+    db_conn = SQLite3::Database.new(DATABASE_PATH)
+    db_conn.execute('DELETE FROM repo_access WHERE repo_id = ? AND user_id = ?', [repo_id, user_id])
+  end
+
+  def self.granted_users(repo_id)
+    db_conn = SQLite3::Database.new(DATABASE_PATH)
+    db_conn.results_as_hash = true
+    db_conn.execute(
+      <<~SQL, [repo_id]
+        SELECT u.id, u.username, ra.granted_at
+        FROM repo_access ra
+        JOIN users u ON u.id = ra.user_id
+        WHERE ra.repo_id = ?
+        ORDER BY ra.granted_at ASC
+      SQL
+    )
   end
 end
 
@@ -148,6 +202,8 @@ def require_admin
   halt 403, erb(:error, locals: { message: 'Admin access required.' }) unless current_user['role'] == 'admin'
 end
 
+helpers AccessHelpers
+
 helpers do
   def h(text)
     Rack::Utils.escape_html(text.to_s)
@@ -161,7 +217,7 @@ end
 # ── Routes: Auth ──────────────────────────────────────────────────────────────
 get '/' do
   require_login
-  @repos = Repo.all
+  @repos = Repo.all.select { |r| repo_accessible?(current_user, r) }
   erb :repos
 end
 
@@ -210,7 +266,7 @@ end
 # ── Routes: Repos ─────────────────────────────────────────────────────────────
 get '/repos' do
   require_login
-  @repos = Repo.all
+  @repos = Repo.all.select { |r| repo_accessible?(current_user, r) }
   erb :repos
 end
 
@@ -218,6 +274,7 @@ get '/repos/:id' do
   require_login
   @repo = Repo.find(params[:id].to_i)
   halt 404, erb(:error, locals: { message: 'Repository not found.' }) unless @repo
+  halt 403, erb(:error, locals: { message: 'Access denied.' }) unless repo_accessible?(current_user, @repo)
 
   @tab = params[:tab] || 'commits'
   @branch = params[:branch] || 'HEAD'
@@ -238,6 +295,8 @@ get '/repos/:id' do
       m = line.strip.match(/^(\d+)\s+(.+)$/)
       m ? { count: m[1].to_i, author: m[2] } : nil
     end.compact
+  when 'access'
+    @granted_users = RepoAccess.granted_users(@repo['id'])
   end
 
   erb :repo_detail
@@ -255,6 +314,95 @@ get '/repos/:id/commit/:hash' do
   @commit_hash = hash
   audit('view_commit', "Viewed commit #{hash} in repo #{@repo['name']}")
   erb :commit
+end
+
+# ── Routes: Access control ───────────────────────────────────────────────────
+
+post '/repos/:id/access' do
+  require_login
+  @repo = Repo.find(params[:id].to_i)
+  halt 404, erb(:error, locals: { message: 'Repository not found.' }) unless @repo
+  halt 403, erb(:error, locals: { message: 'Access denied.' }) unless repo_accessible?(current_user, @repo)
+
+  # Only the repo owner or an admin may manage access grants
+  is_owner = @repo['added_by'] == current_user['id']
+  is_admin = current_user['role'] == 'admin'
+  halt 403, erb(:error, locals: { message: 'Only the repository owner can manage access.' }) unless is_owner || is_admin
+
+  target_user = User.find_by_username(params[:username].to_s.strip)
+  halt 404, erb(:error, locals: { message: 'User not found.' }) unless target_user
+
+  action = params[:action].to_s
+  case action
+  when 'grant'
+    RepoAccess.grant(@repo['id'], target_user['id'])
+    audit('grant_access', "Granted #{target_user['username']} access to repo #{@repo['name']}")
+  when 'revoke'
+    RepoAccess.revoke(@repo['id'], target_user['id'])
+    audit('revoke_access', "Revoked #{target_user['username']} access to repo #{@repo['name']}")
+  else
+    halt 400, erb(:error, locals: { message: 'Invalid action. Use grant or revoke.' })
+  end
+
+  redirect "/repos/#{@repo['id']}?tab=access"
+end
+
+post '/repos/:id/privacy' do
+  require_login
+  @repo = Repo.find(params[:id].to_i)
+  halt 404, erb(:error, locals: { message: 'Repository not found.' }) unless @repo
+
+  is_owner = @repo['added_by'] == current_user['id']
+  is_admin = current_user['role'] == 'admin'
+  halt 403, erb(:error, locals: { message: 'Only the repository owner can change visibility.' }) unless is_owner || is_admin
+
+  make_private = params[:is_private] == '1'
+  Repo.update_privacy(@repo['id'], make_private)
+  audit('change_privacy', "Set repo #{@repo['name']} is_private=#{make_private}")
+  redirect "/repos/#{@repo['id']}?tab=access"
+end
+
+# Blame view — shows per-line authorship for a file in the repository.
+get '/repos/:id/blame/:path' do
+  require_login
+  @repo = Repo.find(params[:id].to_i)
+  halt 404, erb(:error, locals: { message: 'Repository not found.' }) unless @repo
+
+  file_path = params[:path].to_s.gsub(/\.\.\//, '')
+  halt 400, erb(:error, locals: { message: 'Invalid file path.' }) if file_path.empty?
+
+  raw = `git -C #{Shellwords.escape(@repo['path'])} blame --porcelain #{Shellwords.escape(file_path)} 2>&1`
+  @blame_lines = []
+  current_meta = {}
+  raw.each_line do |line|
+    if line =~ /\t(.*)$/
+      @blame_lines << { author: current_meta[:author], timestamp: current_meta[:timestamp], code: $1 }
+      current_meta = {}
+    elsif line =~ /^author (.+)$/
+      current_meta[:author] = $1
+    elsif line =~ /^author-time (\d+)$/
+      current_meta[:timestamp] = Time.at($1.to_i).strftime('%Y-%m-%d')
+    end
+  end
+
+  @file_path = file_path
+  audit('view_blame', "Viewed blame for #{file_path} in repo #{@repo['name']}")
+  erb :blame
+end
+
+# Diff view — shows the full diff for a given commit SHA.
+get '/repos/:id/diff/:sha' do
+  require_login
+  @repo = Repo.find(params[:id].to_i)
+  halt 404, erb(:error, locals: { message: 'Repository not found.' }) unless @repo
+
+  sha = params[:sha].to_s.gsub(/[^a-fA-F0-9]/, '')
+  halt 400, erb(:error, locals: { message: 'Invalid commit SHA.' }) if sha.empty?
+
+  @diff_output = `git -C #{Shellwords.escape(@repo['path'])} diff #{sha}^..#{sha} 2>&1`
+  @sha = sha
+  audit('view_diff', "Viewed diff for #{sha} in repo #{@repo['name']}")
+  erb :diff
 end
 
 # ── Routes: Report ───────────────────────────────────────────────────────────
