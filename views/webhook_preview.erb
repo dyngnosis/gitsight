@@ -1,0 +1,58 @@
+<nav aria-label="breadcrumb" class="mb-3">
+  <ol class="breadcrumb">
+    <li class="breadcrumb-item"><a href="/repos" style="color:#58a6ff">Repositories</a></li>
+    <li class="breadcrumb-item"><a href="/repos/<%= @repo['id'] %>" style="color:#58a6ff"><%= h @repo['name'] %></a></li>
+    <li class="breadcrumb-item"><a href="/repo/<%= @repo['id'] %>/webhooks" style="color:#58a6ff">Webhooks</a></li>
+    <li class="breadcrumb-item active" aria-current="page">Filter Preview</li>
+  </ol>
+</nav>
+
+<h2 class="mb-1">Filter Preview</h2>
+<p class="text-muted small mb-4">
+  Showing branches in <strong><%= h @repo['name'] %></strong> that would trigger
+  webhook <code style="color:#58a6ff"><%= h @hook['url'] %></code>.
+</p>
+
+<div class="row g-4">
+
+  <div class="col-md-4">
+    <div class="card">
+      <div class="card-header"><h6 class="mb-0">Active filter config</h6></div>
+      <div class="card-body">
+        <dl class="mb-0">
+          <dt class="text-muted small">Branch pattern</dt>
+          <dd><code><%= h @branch_pattern.empty? ? '(any)' : @branch_pattern %></code></dd>
+          <dt class="text-muted small">Path glob</dt>
+          <dd class="mb-0"><code><%= h @path_glob.empty? ? '(any)' : @path_glob %></code></dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-md-8">
+    <div class="card">
+      <div class="card-header d-flex align-items-center">
+        <h6 class="mb-0 me-auto">Matching branches</h6>
+        <span class="badge" style="background:#238636"><%= @matched.length %> matched</span>
+      </div>
+      <div class="card-body p-0">
+        <% if @matched.empty? %>
+        <p class="text-muted text-center py-4">No branches match the current filter.</p>
+        <% else %>
+        <ul class="list-unstyled mb-0">
+          <% @matched.each do |b| %>
+          <li class="px-3 py-2 border-bottom" style="border-color:#21262d!important;font-family:monospace;font-size:.875rem">
+            <span style="color:#3fb950">&#x2714;</span> <%= h b %>
+          </li>
+          <% end %>
+        </ul>
+        <% end %>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<div class="mt-4">
+  <a href="/repo/<%= @repo['id'] %>/webhooks" class="btn btn-secondary btn-sm">&larr; Back to Webhooks</a>
+</div>
