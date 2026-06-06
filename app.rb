@@ -5,6 +5,9 @@ require 'bcrypt'
 require 'securerandom'
 require 'fileutils'
 require 'date'
+require 'shellwords'
+require 'base64'
+require_relative 'helpers/webhook'
 
 # ── Configuration ────────────────────────────────────────────────────────────
 set :port, 3003
@@ -47,6 +50,16 @@ def setup_db
       action     TEXT,
       detail     TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS webhooks (
+      id            INTEGER PRIMARY KEY,
+      repo_id       INTEGER NOT NULL,
+      url           TEXT NOT NULL,
+      secret        TEXT NOT NULL DEFAULT '',
+      filter_config BLOB,
+      enabled       INTEGER NOT NULL DEFAULT 1,
+      created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (repo_id) REFERENCES repos(id) ON DELETE CASCADE
     );
   SQL
 
@@ -128,6 +141,39 @@ module Repo
   end
 end
 
+module Webhook
+  def self.for_repo(repo_id)
+    db_conn = SQLite3::Database.new(DATABASE_PATH)
+    db_conn.results_as_hash = true
+    db_conn.execute('SELECT * FROM webhooks WHERE repo_id = ? ORDER BY created_at DESC', [repo_id])
+  end
+
+  def self.find(id)
+    db_conn = SQLite3::Database.new(DATABASE_PATH)
+    db_conn.results_as_hash = true
+    db_conn.get_first_row('SELECT * FROM webhooks WHERE id = ?', [id])
+  end
+
+  def self.create(repo_id, url, secret, filter_config_blob, enabled = 1)
+    db_conn = SQLite3::Database.new(DATABASE_PATH)
+    db_conn.execute(
+      'INSERT INTO webhooks (repo_id, url, secret, filter_config, enabled) VALUES (?, ?, ?, ?, ?)',
+      [repo_id, url, secret, filter_config_blob, enabled]
+    )
+    db_conn.last_insert_row_id
+  end
+
+  def self.delete(id)
+    db_conn = SQLite3::Database.new(DATABASE_PATH)
+    db_conn.execute('DELETE FROM webhooks WHERE id = ?', [id])
+  end
+
+  def self.set_enabled(id, enabled)
+    db_conn = SQLite3::Database.new(DATABASE_PATH)
+    db_conn.execute('UPDATE webhooks SET enabled = ? WHERE id = ?', [enabled ? 1 : 0, id])
+  end
+end
+
 def audit(action, detail)
   return unless session[:user_id]
   db.execute('INSERT INTO audit_log (user_id, action, detail) VALUES (?, ?, ?)',
@@ -149,6 +195,8 @@ def require_admin
 end
 
 helpers do
+  include WebhookHelper
+
   def h(text)
     Rack::Utils.escape_html(text.to_s)
   end
@@ -342,6 +390,104 @@ post '/admin/users/:id/delete' do
   db.execute('DELETE FROM users WHERE id = ?', [params[:id].to_i])
   audit('delete_user', "Deleted user #{user['username']}")
   redirect '/admin'
+end
+
+# ── Routes: Webhooks ──────────────────────────────────────────────────────────
+get '/repo/:id/webhooks' do
+  require_login
+  @repo = Repo.find(params[:id].to_i)
+  halt 404, erb(:error, locals: { message: 'Repository not found.' }) unless @repo
+  @webhooks = Webhook.for_repo(@repo['id'])
+  erb :webhooks
+end
+
+post '/repo/:id/webhooks' do
+  require_login
+  @repo = Repo.find(params[:id].to_i)
+  halt 404, erb(:error, locals: { message: 'Repository not found.' }) unless @repo
+
+  url    = params[:url].to_s.strip
+  secret = params[:secret].to_s.strip
+  branch_pattern = params[:branch_pattern].to_s.strip
+  path_glob      = params[:path_glob].to_s.strip
+  enabled = params[:enabled] == '1' ? 1 : 0
+
+  halt 400, erb(:error, locals: { message: 'Webhook URL is required.' }) if url.empty?
+
+  filter = { branch_pattern: branch_pattern, path_glob: path_glob }
+  filter_blob = dump_webhook_filter(filter)
+
+  Webhook.create(@repo['id'], url, secret, filter_blob, enabled)
+  audit('webhook_create', "Created webhook for repo #{@repo['name']} → #{url}")
+  redirect "/repo/#{@repo['id']}/webhooks"
+end
+
+delete '/webhook/:id' do
+  require_login
+  hook = Webhook.find(params[:id].to_i)
+  halt 404, erb(:error, locals: { message: 'Webhook not found.' }) unless hook
+  Webhook.delete(hook['id'])
+  audit('webhook_delete', "Deleted webhook #{hook['id']} (#{hook['url']})")
+  redirect "/repo/#{hook['repo_id']}/webhooks"
+end
+
+# HTML form fallback for DELETE (browsers don't support DELETE natively)
+post '/webhook/:id/delete' do
+  require_login
+  hook = Webhook.find(params[:id].to_i)
+  halt 404, erb(:error, locals: { message: 'Webhook not found.' }) unless hook
+  Webhook.delete(hook['id'])
+  audit('webhook_delete', "Deleted webhook #{hook['id']} (#{hook['url']})")
+  redirect "/repo/#{hook['repo_id']}/webhooks"
+end
+
+post '/webhook/:id/test' do
+  require_login
+  hook = Webhook.find(params[:id].to_i)
+  halt 404, erb(:error, locals: { message: 'Webhook not found.' }) unless hook
+
+  repo = Repo.find(hook['repo_id'])
+  halt 404, erb(:error, locals: { message: 'Repository not found.' }) unless repo
+
+  payload = {
+    event:      'push',
+    repository: repo['name'],
+    ref:        'refs/heads/main',
+    test:       true,
+    delivered_at: Time.now.utc.iso8601
+  }
+
+  result = fire_webhook(hook, payload)
+  audit('webhook_test', "Fired test payload for webhook #{hook['id']} → #{hook['url']}")
+
+  if result.is_a?(Net::HTTPResponse)
+    flash_msg = "Test delivered — HTTP #{result.code}"
+  else
+    flash_msg = "Delivery failed: #{result.message}"
+  end
+
+  session[:flash] = flash_msg
+  redirect "/repo/#{hook['repo_id']}/webhooks"
+end
+
+post '/webhook/:id/preview-filter' do
+  require_login
+  hook = Webhook.find(params[:id].to_i)
+  halt 404, erb(:error, locals: { message: 'Webhook not found.' }) unless hook
+
+  repo = Repo.find(hook['repo_id'])
+  halt 404, erb(:error, locals: { message: 'Repository not found.' }) unless repo
+
+  filter = resolve_filter(hook, params[:raw_filter])
+
+  @repo          = repo
+  @hook          = hook
+  @filter        = filter
+  @matched       = matching_branches(repo['path'], filter)
+  @branch_pattern = filter[:branch_pattern].to_s
+  @path_glob      = filter[:path_glob].to_s
+
+  erb :webhook_preview
 end
 
 # ── Error pages ───────────────────────────────────────────────────────────────

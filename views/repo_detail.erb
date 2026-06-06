@@ -11,9 +11,10 @@
     <p class="text-muted small mb-0"><%= h @repo['description'].to_s %></p>
     <code style="font-size:.75rem;color:#484f58"><%= h @repo['path'] %></code>
   </div>
-  <a href="/repos/<%= @repo['id'] %>/report" class="btn btn-warning btn-sm">
-    Generate Report
-  </a>
+  <div class="d-flex gap-2">
+    <a href="/repo/<%= @repo['id'] %>/webhooks" class="btn btn-outline-secondary btn-sm">Webhooks</a>
+    <a href="/repos/<%= @repo['id'] %>/report" class="btn btn-warning btn-sm">Generate Report</a>
+  </div>
 </div>
 
 <ul class="nav nav-tabs mb-0" id="repoTabs">
