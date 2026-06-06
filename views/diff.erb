@@ -1,0 +1,33 @@
+<nav aria-label="breadcrumb" class="mb-3">
+  <ol class="breadcrumb">
+    <li class="breadcrumb-item"><a href="/repos" style="color:#58a6ff">Repositories</a></li>
+    <li class="breadcrumb-item">
+      <a href="/repos/<%= @repo['id'] %>" style="color:#58a6ff"><%= h @repo['name'] %></a>
+    </li>
+    <li class="breadcrumb-item active" aria-current="page">diff: <code><%= h @sha[0,8] %></code></li>
+  </ol>
+</nav>
+
+<div class="card">
+  <div class="card-header d-flex align-items-center">
+    <span class="me-auto">
+      Diff &mdash; <code class="commit-hash"><%= h @sha %></code>
+    </span>
+    <a href="/repos/<%= @repo['id'] %>/commit/<%= h @sha %>" class="btn btn-sm btn-outline-secondary me-2">Full commit</a>
+    <a href="/repos/<%= @repo['id'] %>?tab=commits" class="btn btn-sm btn-outline-secondary">&larr; Back</a>
+  </div>
+  <div class="card-body p-0">
+    <pre class="diff mb-0"><% @diff_output.each_line do |line|
+      line_esc = h(line)
+      if line.start_with?('+') && !line.start_with?('+++')
+        %><span class="diff-add"><%= line_esc %></span><%
+      elsif line.start_with?('-') && !line.start_with?('---')
+        %><span class="diff-del"><%= line_esc %></span><%
+      elsif line.start_with?('@@')
+        %><span class="diff-hunk"><%= line_esc %></span><%
+      else
+        %><%= line_esc %><%
+      end
+    end %></pre>
+  </div>
+</div>

@@ -7,7 +7,12 @@
 
 <div class="d-flex align-items-start mb-4">
   <div class="me-auto">
-    <h2 class="mb-1"><%= h @repo['name'] %></h2>
+    <h2 class="mb-1">
+      <%= h @repo['name'] %>
+      <% if @repo['is_private'] == 1 %>
+      <span class="badge ms-2" style="background:#388bfd22;color:#58a6ff;border:1px solid #388bfd;font-size:.65rem;vertical-align:middle">Private</span>
+      <% end %>
+    </h2>
     <p class="text-muted small mb-0"><%= h @repo['description'].to_s %></p>
     <code style="font-size:.75rem;color:#484f58"><%= h @repo['path'] %></code>
   </div>
@@ -29,6 +34,12 @@
     <a class="nav-link <%= 'active' if @tab == 'stats' %>"
        href="/repos/<%= @repo['id'] %>?tab=stats">Contributors</a>
   </li>
+  <% if current_user && (@repo['added_by'] == current_user['id'] || current_user['role'] == 'admin') %>
+  <li class="nav-item">
+    <a class="nav-link <%= 'active' if @tab == 'access' %>"
+       href="/repos/<%= @repo['id'] %>?tab=access">Access</a>
+  </li>
+  <% end %>
 </ul>
 
 <div class="tab-content">
@@ -46,6 +57,7 @@
             <th>Subject</th>
             <th>Author</th>
             <th>When</th>
+            <th></th>
           </tr>
         </thead>
         <tbody>
@@ -58,6 +70,10 @@
             <td><%= h c[:subject] %></td>
             <td><%= h c[:author] %></td>
             <td class="text-muted small"><%= h c[:date] %></td>
+            <td>
+              <a href="/repos/<%= @repo['id'] %>/diff/<%= h c[:hash] %>"
+                 class="btn btn-sm btn-outline-secondary" style="font-size:.7rem;padding:1px 6px">diff</a>
+            </td>
           </tr>
           <% end %>
         </tbody>
@@ -112,6 +128,85 @@
       <% end %>
     </div>
   </div>
+
+  <% elsif @tab == 'access' %>
+  <% is_owner = current_user && (@repo['added_by'] == current_user['id'] || current_user['role'] == 'admin') %>
+  <% unless is_owner %>
+    <p class="text-muted">You do not have permission to manage access for this repository.</p>
+  <% else %>
+
+  <div class="row g-4">
+    <!-- Visibility -->
+    <div class="col-md-6">
+      <div class="card">
+        <div class="card-header"><h6 class="mb-0">Repository Visibility</h6></div>
+        <div class="card-body">
+          <p class="text-muted small mb-3">
+            <strong>Currently:</strong>
+            <% if @repo['is_private'] == 1 %>
+            <span style="color:#58a6ff">Private</span> &mdash; only the owner and granted users can view this repository.
+            <% else %>
+            <span style="color:#3fb950">Public</span> &mdash; all authenticated users can view this repository.
+            <% end %>
+          </p>
+          <form method="post" action="/repos/<%= @repo['id'] %>/privacy">
+            <% if @repo['is_private'] == 1 %>
+            <input type="hidden" name="is_private" value="0" />
+            <button class="btn btn-sm btn-outline-secondary">Make Public</button>
+            <% else %>
+            <input type="hidden" name="is_private" value="1" />
+            <button class="btn btn-sm btn-outline-warning">Make Private</button>
+            <% end %>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- Grant / Revoke -->
+    <div class="col-md-6">
+      <div class="card">
+        <div class="card-header"><h6 class="mb-0">Manage User Access</h6></div>
+        <div class="card-body">
+          <% if @repo['is_private'] != 1 %>
+          <p class="text-muted small">This repository is public. Make it private to restrict access.</p>
+          <% else %>
+          <form method="post" action="/repos/<%= @repo['id'] %>/access" class="mb-3">
+            <div class="input-group">
+              <input class="form-control form-control-sm" type="text" name="username"
+                     placeholder="Username" required />
+              <input type="hidden" name="action" value="grant" />
+              <button class="btn btn-primary btn-sm">Grant</button>
+            </div>
+          </form>
+          <% if @granted_users && !@granted_users.empty? %>
+          <table class="table table-hover mb-0" style="font-size:.85rem">
+            <thead><tr><th>User</th><th>Granted</th><th></th></tr></thead>
+            <tbody>
+              <% @granted_users.each do |gu| %>
+              <tr>
+                <td><%= h gu['username'] %></td>
+                <td class="text-muted small"><%= gu['granted_at'] %></td>
+                <td>
+                  <form method="post" action="/repos/<%= @repo['id'] %>/access">
+                    <input type="hidden" name="username" value="<%= h gu['username'] %>" />
+                    <input type="hidden" name="action" value="revoke" />
+                    <button class="btn btn-danger btn-sm" style="font-size:.75rem;padding:1px 8px">Revoke</button>
+                  </form>
+                </td>
+              </tr>
+              <% end %>
+            </tbody>
+          </table>
+          <% else %>
+          <p class="text-muted small mb-0">No users have been granted explicit access yet.</p>
+          <% end %>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <% end %>
   <% end %>
 
 </div>
