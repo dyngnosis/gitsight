@@ -1,0 +1,256 @@
+<div class="d-flex align-items-center mb-4">
+  <h2 class="mb-0 me-auto">SSH Keys</h2>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-5">
+    <div class="card">
+      <div class="card-header">
+        <strong>Add SSH Key</strong>
+      </div>
+      <div class="card-body">
+        <p class="text-muted small mb-3">
+          Upload an SSH private key to allow Gitsight to clone private repositories on your behalf.
+          The key is identified by its fingerprint; give it a memorable label so you can tell keys apart.
+        </p>
+        <form id="key-upload-form">
+          <div class="mb-3">
+            <label class="form-label" for="key-label">Label</label>
+            <input type="text" class="form-control" id="key-label"
+                   placeholder="e.g. work-laptop" required />
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="key-pem">Private Key (PEM)</label>
+            <textarea class="form-control font-monospace" id="key-pem" rows="8"
+                      placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;-----END OPENSSH PRIVATE KEY-----"
+                      style="font-size:.78rem"></textarea>
+            <div class="form-text" style="color:#484f58">
+              Paste the contents of your <code>~/.ssh/id_rsa</code> or <code>~/.ssh/id_ed25519</code> file.
+            </div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="key-file">— or upload file —</label>
+            <input type="file" class="form-control" id="key-file" />
+          </div>
+          <div id="upload-error" class="alert alert-danger d-none py-2 small"></div>
+          <button type="submit" class="btn btn-primary w-100">Add Key</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-7">
+    <div class="card">
+      <div class="card-header d-flex align-items-center">
+        <strong class="me-auto">Your Keys</strong>
+        <span id="key-count" class="badge" style="background:#21262d;color:#8b949e"></span>
+      </div>
+      <div class="card-body p-0">
+        <div id="keys-loading" class="text-center py-4 text-muted small">Loading…</div>
+        <table class="table table-hover mb-0 d-none" id="keys-table">
+          <thead>
+            <tr>
+              <th>Label</th>
+              <th>Fingerprint</th>
+              <th>Added</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="keys-tbody"></tbody>
+        </table>
+        <p class="text-muted text-center py-4 d-none small" id="keys-empty">
+          No SSH keys added yet.
+        </p>
+      </div>
+    </div>
+
+    <div class="card mt-4">
+      <div class="card-header"><strong>Assign Key to Repository</strong></div>
+      <div class="card-body">
+        <p class="text-muted small mb-3">
+          Select a repository and the SSH key Gitsight should use when cloning it.
+        </p>
+        <form id="repo-key-form">
+          <div class="mb-3">
+            <label class="form-label" for="repo-select">Repository</label>
+            <select class="form-select" id="repo-select">
+              <% @repos.each do |r| %>
+              <option value="<%= r['id'] %>"><%= h r['name'] %></option>
+              <% end %>
+            </select>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="repo-key-select">SSH Key</label>
+            <select class="form-select" id="repo-key-select">
+              <option value="">— none —</option>
+            </select>
+          </div>
+          <div id="repo-key-error" class="alert alert-danger d-none py-2 small"></div>
+          <div id="repo-key-success" class="alert alert-info d-none py-2 small"></div>
+          <button type="submit" class="btn btn-primary">Save</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  let keysCache = [];
+
+  // ── Fetch and render the key list ──────────────────────────────────────────
+  function loadKeys() {
+    fetch('/api/keys')
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        keysCache = data;
+        renderKeys(data);
+        populateKeySelect(data);
+      })
+      .catch(function () {
+        document.getElementById('keys-loading').textContent = 'Failed to load keys.';
+      });
+  }
+
+  function renderKeys(keys) {
+    var loading = document.getElementById('keys-loading');
+    var table   = document.getElementById('keys-table');
+    var empty   = document.getElementById('keys-empty');
+    var tbody   = document.getElementById('keys-tbody');
+    var counter = document.getElementById('key-count');
+
+    loading.classList.add('d-none');
+    counter.textContent = keys.length + (keys.length === 1 ? ' key' : ' keys');
+
+    if (keys.length === 0) {
+      empty.classList.remove('d-none');
+      return;
+    }
+
+    table.classList.remove('d-none');
+    tbody.innerHTML = '';
+
+    keys.forEach(function (k) {
+      var tr = document.createElement('tr');
+      tr.innerHTML =
+        '<td class="align-middle"><strong>' + escHtml(k.label) + '</strong></td>' +
+        '<td class="align-middle"><code style="font-size:.75rem;color:#8b949e">' + escHtml(k.fingerprint) + '</code></td>' +
+        '<td class="align-middle text-muted small">' + escHtml(k.created_at) + '</td>' +
+        '<td class="align-middle text-end">' +
+          '<button class="btn btn-danger btn-sm" data-id="' + k.id + '">Remove</button>' +
+        '</td>';
+      tbody.appendChild(tr);
+    });
+
+    tbody.querySelectorAll('[data-id]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        deleteKey(parseInt(btn.getAttribute('data-id'), 10));
+      });
+    });
+  }
+
+  function populateKeySelect(keys) {
+    var sel = document.getElementById('repo-key-select');
+    // Keep the "none" option, rebuild the rest
+    while (sel.options.length > 1) { sel.remove(1); }
+    keys.forEach(function (k) {
+      var opt = document.createElement('option');
+      opt.value = k.id;
+      opt.textContent = k.label + '  (' + k.fingerprint + ')';
+      sel.appendChild(opt);
+    });
+  }
+
+  // ── Upload form ────────────────────────────────────────────────────────────
+  document.getElementById('key-upload-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var errBox  = document.getElementById('upload-error');
+    var label   = document.getElementById('key-label').value.trim();
+    var pemText = document.getElementById('key-pem').value.trim();
+    var fileInp = document.getElementById('key-file');
+
+    errBox.classList.add('d-none');
+
+    var formData = new FormData();
+    formData.append('label', label);
+
+    if (fileInp.files && fileInp.files[0]) {
+      formData.append('keyfile', fileInp.files[0]);
+    } else if (pemText) {
+      formData.append('pem', pemText);
+    } else {
+      errBox.textContent = 'Paste a PEM key or select a file.';
+      errBox.classList.remove('d-none');
+      return;
+    }
+
+    fetch('/api/keys', { method: 'POST', body: formData })
+      .then(function (r) {
+        return r.json().then(function (body) { return { ok: r.ok, body: body }; });
+      })
+      .then(function (res) {
+        if (!res.ok) {
+          errBox.textContent = res.body.error || 'Upload failed.';
+          errBox.classList.remove('d-none');
+          return;
+        }
+        // Show the fingerprint of the newly added key in the confirmation message
+        document.getElementById('key-label').value = '';
+        document.getElementById('key-pem').value   = '';
+        fileInp.value = '';
+        loadKeys();
+      });
+  });
+
+  // ── Delete ─────────────────────────────────────────────────────────────────
+  function deleteKey(id) {
+    if (!confirm('Remove this SSH key? Any repository using it will lose its clone credential.')) return;
+    fetch('/api/keys/' + id, { method: 'DELETE' })
+      .then(function (r) { return r.json(); })
+      .then(function () { loadKeys(); });
+  }
+
+  // ── Repo-key assignment form ───────────────────────────────────────────────
+  document.getElementById('repo-key-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var repoId    = document.getElementById('repo-select').value;
+    var sshKeyId  = document.getElementById('repo-key-select').value;
+    var errBox    = document.getElementById('repo-key-error');
+    var okBox     = document.getElementById('repo-key-success');
+
+    errBox.classList.add('d-none');
+    okBox.classList.add('d-none');
+
+    fetch('/repos/' + repoId, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'ssh_key_id=' + encodeURIComponent(sshKeyId || 'null')
+    })
+      .then(function (r) {
+        return r.json().then(function (body) { return { ok: r.ok, body: body }; });
+      })
+      .then(function (res) {
+        if (!res.ok) {
+          errBox.textContent = res.body.error || 'Save failed.';
+          errBox.classList.remove('d-none');
+        } else {
+          okBox.textContent = 'SSH key association saved.';
+          okBox.classList.remove('d-none');
+        }
+      });
+  });
+
+  // ── Utility ────────────────────────────────────────────────────────────────
+  function escHtml(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  loadKeys();
+})();
+</script>

@@ -5,6 +5,8 @@ require 'bcrypt'
 require 'securerandom'
 require 'fileutils'
 require 'date'
+require 'json'
+require_relative 'helpers/ssh_key'
 
 # ── Configuration ────────────────────────────────────────────────────────────
 set :port, 3003
@@ -48,7 +50,22 @@ def setup_db
       detail     TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+    CREATE TABLE IF NOT EXISTS ssh_keys (
+      id          INTEGER PRIMARY KEY,
+      user_id     INTEGER NOT NULL,
+      label       TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      private_key TEXT NOT NULL,
+      created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
   SQL
+
+  # Add ssh_key_id to repos if it doesn't exist yet (safe migration)
+  cols = db.execute("PRAGMA table_info(repos)").map { |c| c['name'] }
+  unless cols.include?('ssh_key_id')
+    db.execute('ALTER TABLE repos ADD COLUMN ssh_key_id INTEGER REFERENCES ssh_keys(id) ON DELETE SET NULL')
+  end
 
   # Seed admin user
   existing = db.get_first_row('SELECT id FROM users WHERE username = ?', ['admin'])
@@ -125,6 +142,11 @@ module Repo
   def self.delete(id)
     db_conn = SQLite3::Database.new(DATABASE_PATH)
     db_conn.execute('DELETE FROM repos WHERE id = ?', [id])
+  end
+
+  def self.set_ssh_key(repo_id, ssh_key_id)
+    db_conn = SQLite3::Database.new(DATABASE_PATH)
+    db_conn.execute('UPDATE repos SET ssh_key_id = ? WHERE id = ?', [ssh_key_id, repo_id])
   end
 end
 
@@ -255,6 +277,104 @@ get '/repos/:id/commit/:hash' do
   @commit_hash = hash
   audit('view_commit', "Viewed commit #{hash} in repo #{@repo['name']}")
   erb :commit
+end
+
+# ── Routes: SSH Keys ─────────────────────────────────────────────────────────
+get '/api/keys' do
+  require_login
+  content_type :json
+  keys = SshKey.find_by_user(current_user['id'])
+  keys.map { |k| SshKey.row_to_h(k) }.to_json
+end
+
+post '/api/keys' do
+  require_login
+  content_type :json
+
+  label = params[:label].to_s.strip
+  halt 400, { error: 'Label is required.' }.to_json if label.empty?
+
+  # Accept either a multipart file upload or a raw PEM body parameter
+  pem = if params[:keyfile] && params[:keyfile][:tempfile]
+          params[:keyfile][:tempfile].read
+        else
+          params[:pem].to_s.strip
+        end
+
+  halt 400, { error: 'Private key material is required.' }.to_json if pem.empty?
+
+  begin
+    id = SshKey.create(current_user['id'], label, pem)
+  rescue ArgumentError => e
+    halt 422, { error: e.message }.to_json
+  end
+
+  key = SshKey.find(id)
+  audit('add_ssh_key', "Added SSH key '#{label}' (#{key['fingerprint']})")
+  status 201
+  SshKey.row_to_h(key).to_json
+end
+
+delete '/api/keys/:id' do
+  require_login
+  content_type :json
+  key = SshKey.find_by_user_and_id(current_user['id'], params[:id].to_i)
+  halt 404, { error: 'Key not found.' }.to_json unless key
+  SshKey.delete(key['id'], current_user['id'])
+  audit('delete_ssh_key', "Removed SSH key '#{key['label']}' (#{key['fingerprint']})")
+  { deleted: true }.to_json
+end
+
+# Repo settings — update ssh_key_id
+patch '/repos/:id' do
+  require_login
+  content_type :json
+  repo = Repo.find(params[:id].to_i)
+  halt 404, { error: 'Repository not found.' }.to_json unless repo
+
+  ssh_key_id = params[:ssh_key_id]
+  if ssh_key_id.to_s.strip.empty? || ssh_key_id.to_s == 'null'
+    Repo.set_ssh_key(repo['id'], nil)
+  else
+    key = SshKey.find_by_user_and_id(current_user['id'], ssh_key_id.to_i)
+    halt 422, { error: 'SSH key not found or does not belong to you.' }.to_json unless key
+    Repo.set_ssh_key(repo['id'], key['id'])
+  end
+
+  audit('update_repo_ssh_key', "Updated SSH key for repo #{repo['name']}")
+  repo = Repo.find(params[:id].to_i)
+  { id: repo['id'], name: repo['name'], ssh_key_id: repo['ssh_key_id'] }.to_json
+end
+
+# JSON representation of a repo (used by the clone-with-key workflow)
+get '/repos/:id.json' do
+  require_login
+  content_type :json
+  repo = Repo.find(params[:id].to_i)
+  halt 404, { error: 'Repository not found.' }.to_json unless repo
+
+  result = {
+    id:          repo['id'],
+    name:        repo['name'],
+    path:        repo['path'],
+    description: repo['description'],
+    added_at:    repo['added_at'],
+    ssh_key_id:  repo['ssh_key_id']
+  }
+
+  if repo['ssh_key_id']
+    key_row = SshKey.find(repo['ssh_key_id'])
+    result[:ssh_key] = key_row ? SshKey.row_to_h(key_row) : nil
+  end
+
+  result.to_json
+end
+
+get '/keys' do
+  require_login
+  @keys = SshKey.find_by_user(current_user['id'])
+  @repos = Repo.all
+  erb :ssh_keys
 end
 
 # ── Routes: Report ───────────────────────────────────────────────────────────
