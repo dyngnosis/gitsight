@@ -29,6 +29,9 @@
     <a class="nav-link <%= 'active' if @tab == 'stats' %>"
        href="/repos/<%= @repo['id'] %>?tab=stats">Contributors</a>
   </li>
+  <li class="nav-item">
+    <a class="nav-link" href="/repo/<%= @repo['id'] %>/search/commits">Search</a>
+  </li>
 </ul>
 
 <div class="tab-content">

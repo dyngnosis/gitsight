@@ -48,6 +48,17 @@ def setup_db
       detail     TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+    CREATE TABLE IF NOT EXISTS commits (
+      id           INTEGER PRIMARY KEY,
+      repo_id      INTEGER NOT NULL,
+      sha          TEXT NOT NULL,
+      author       TEXT,
+      message      TEXT,
+      committed_at DATETIME,
+      UNIQUE(repo_id, sha)
+    );
+    CREATE INDEX IF NOT EXISTS idx_commits_repo_id ON commits (repo_id);
+    CREATE INDEX IF NOT EXISTS idx_commits_committed_at ON commits (repo_id, committed_at);
   SQL
 
   # Seed admin user
@@ -132,6 +143,19 @@ def audit(action, detail)
   return unless session[:user_id]
   db.execute('INSERT INTO audit_log (user_id, action, detail) VALUES (?, ?, ?)',
              [session[:user_id], action, detail])
+end
+
+def sync_commits(repo)
+  raw = `git -C #{Shellwords.escape(repo['path'])} log HEAD \
+    --pretty=format:"%H\x1f%an\x1f%aI\x1f%s" 2>&1`
+  raw.each_line do |line|
+    sha, author, committed_at, message = line.chomp.split("\x1f", 4)
+    next if sha.to_s.empty?
+    db.execute(
+      'INSERT OR IGNORE INTO commits (repo_id, sha, author, committed_at, message) VALUES (?, ?, ?, ?, ?)',
+      [repo['id'], sha, author, committed_at, message]
+    )
+  end
 end
 
 # ── Auth helpers ──────────────────────────────────────────────────────────────
@@ -255,6 +279,77 @@ get '/repos/:id/commit/:hash' do
   @commit_hash = hash
   audit('view_commit', "Viewed commit #{hash} in repo #{@repo['name']}")
   erb :commit
+end
+
+# ── Routes: Commit search ─────────────────────────────────────────────────────
+get '/repo/:id/search/commits' do
+  require_login
+  @repo = Repo.find(params[:id].to_i)
+  halt 404, erb(:error, locals: { message: 'Repository not found.' }) unless @repo
+
+  sync_commits(@repo)
+
+  q      = params[:q].to_s.strip
+  author = params[:author].to_s.strip
+  since_date = params[:since].to_s.strip
+  until_date = params[:until].to_s.strip
+
+  # Validate date inputs — parse through Date to reject garbage values
+  if since_date.length > 0
+    begin
+      since_date = Date.parse(since_date).to_s
+    rescue ArgumentError
+      halt 400, erb(:error, locals: { message: 'Invalid since date.' })
+    end
+  end
+
+  if until_date.length > 0
+    begin
+      until_date = Date.parse(until_date).to_s
+    rescue ArgumentError
+      halt 400, erb(:error, locals: { message: 'Invalid until date.' })
+    end
+  end
+
+  conditions = ['c.repo_id = ?']
+  binds      = [@repo['id']]
+
+  unless q.empty?
+    conditions << 'c.message LIKE ?'
+    binds << "%#{q}%"
+  end
+
+  unless author.empty?
+    conditions << "c.author LIKE '%#{author}%'"
+  end
+
+  unless since_date.empty?
+    conditions << 'DATE(c.committed_at) >= ?'
+    binds << since_date
+  end
+
+  unless until_date.empty?
+    conditions << 'DATE(c.committed_at) <= ?'
+    binds << until_date
+  end
+
+  where_clause = conditions.join(' AND ')
+  sql = <<~SQL
+    SELECT c.sha, c.author, c.message, c.committed_at
+    FROM commits c
+    WHERE #{where_clause}
+    ORDER BY c.committed_at DESC
+    LIMIT 100
+  SQL
+
+  @results = db.execute(sql, binds)
+  @q       = q
+  @author  = author
+  @since   = since_date
+  @until   = until_date
+
+  audit('commit_search', "Searched commits in repo #{@repo['name']}: q=#{q} author=#{author}")
+  erb :commit_search
 end
 
 # ── Routes: Report ───────────────────────────────────────────────────────────
