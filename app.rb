@@ -5,6 +5,8 @@ require 'bcrypt'
 require 'securerandom'
 require 'fileutils'
 require 'date'
+require 'open3'
+require_relative 'report_safety'
 
 # ── Configuration ────────────────────────────────────────────────────────────
 set :port, 3003
@@ -274,28 +276,34 @@ post '/repos/:id/report' do
   end_date   = params[:end_date]
   label      = params[:label]   # e.g. "Q3-2024" or "sprint-42"
 
-  # Validate dates properly — parse through Date.parse to ensure real dates
-  begin
-    Date.parse(start_date)
-    Date.parse(end_date)
-  rescue ArgumentError
+  # Validate dates by re-serialization. Date.parse is lenient and accepts
+  # "2024-01-01 $(sleep 6)" by reading only the leading token, so it cannot be
+  # used as a gate. ReportSafety.valid_date? requires an exact ISO 8601 date.
+  unless ReportSafety.valid_date?(start_date) && ReportSafety.valid_date?(end_date)
     halt 400, "Invalid date range"
+  end
+
+  # Restrict label to a safe filename charset: closes the tar command-injection
+  # sink and the send_file path-traversal sink (no shell metachars / no "..").
+  unless ReportSafety.valid_label?(label)
+    halt 400, "Invalid label"
   end
 
   # Generate stats into a temp directory
   report_dir = "/tmp/reports/#{SecureRandom.hex(8)}"
   FileUtils.mkdir_p(report_dir)
 
-  # Write commit log to file
-  log_output = `git -C #{@repo['path']} log --after="#{start_date}" --before="#{end_date}" --oneline 2>&1`
+  # Write commit log to file. Array-form exec: no /bin/sh ever parses any
+  # argument, so start_date/end_date AND the stored @repo['path'] cannot inject.
+  log_output, _ = Open3.capture2e(*ReportSafety.git_log_argv(@repo['path'], start_date, end_date))
   File.write("#{report_dir}/commits.txt", log_output)
 
-  stats_output = `git -C #{@repo['path']} shortlog -sn --after="#{start_date}" --before="#{end_date}" 2>&1`
+  stats_output, _ = Open3.capture2e(*ReportSafety.git_shortlog_argv(@repo['path'], start_date, end_date))
   File.write("#{report_dir}/contributors.txt", stats_output)
 
-  # Archive the report — named after the user-provided label.
+  # Archive the report — named after the validated label (array-form exec).
   archive_path = "/tmp/#{label}_report.tar.gz"
-  `tar -czf #{archive_path} -C /tmp/reports .`
+  Open3.capture2e(*ReportSafety.tar_argv(archive_path, '/tmp/reports'))
 
   audit('generate_report', "Generated report '#{label}' for repo #{@repo['name']}")
 
